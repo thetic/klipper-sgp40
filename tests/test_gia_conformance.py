@@ -87,13 +87,8 @@ def test_default_blackout_is_deliberately_shorter(gia_module):
     assert outputs[6] > 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="gia.py rounds with round() (half to even), so the 0.5 floor "
-    "reports 0; the reference rounds half up and reports 1",
-)
 def test_index_is_never_below_one_after_blackout(reference_gia):
     # A raw value far from the initial baseline drives the index to its 0.5
-    # floor. Sensirion documents the range after blackout as 1..500.
+    # floor. Sensirion rounds half up, so the range after blackout is 1..500.
     outputs = [reference_gia.process(30000) for _ in range(60)]
     assert min(outputs[46:]) >= 1

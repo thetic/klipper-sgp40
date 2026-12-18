@@ -292,15 +292,16 @@ def test_sync_peer_raises_variance_floor(sgp40_module, make_sensor):
 # --- G-code and status --------------------------------------------------
 
 
-def test_reset_command_restarts_learning(sgp40_module, make_sensor):
+def test_reset_command_discards_learned_baseline(sgp40_module, make_sensor):
     sensor = make_sensor()
+    fresh = sensor._gia.get_states()
     sensor._handle_step(0.0)
-    for step in range(1, 60):
+    for step in range(1, 120):
         sensor.i2c.responses.append(response(sgp40_module, 30000))
         sensor._handle_step(float(step))
-    assert sensor.voc > 0
+    assert sensor._gia.get_states() != pytest.approx(fresh)
     sensor.printer.mux_commands[("RESET_SGP40", "test")](None)
-    assert sensor._gia.process(30000) == 0  # back in the blackout period
+    assert sensor._gia.get_states() == pytest.approx(fresh)
 
 
 def test_query_marks_estimated_values(make_sensor):

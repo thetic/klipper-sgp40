@@ -162,7 +162,7 @@ class GasIndexAlgorithm:
             if self._sraw > 0.0:
                 self._mve_process(self._sraw)
                 self._mox_set_parameters(self._mve_std, self._mve_offset_mean)
-        return round(self._gas_index)
+        return int(self._gas_index + 0.5)
 
     def _init_instances(self):
         self._mve_set_parameters()

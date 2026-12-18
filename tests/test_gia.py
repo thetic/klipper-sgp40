@@ -73,10 +73,26 @@ def test_set_states_resumes_learned_baseline(gia_module):
     assert fresh_index < 120
 
 
-def test_reset_restarts_blackout(gia):
+def test_reset_does_not_repeat_the_blackout(gia):
+    # The blackout covers sensor hardware warm-up, not algorithm resets.
     settle(gia, 30000, samples=100)
     gia.reset()
-    assert gia.process(30000) == 0
+    assert gia.process(30000) > 0
+
+
+def test_reset_discards_learned_baseline(gia_module):
+    kept = gia_module.GasIndexAlgorithm()
+    reset = gia_module.GasIndexAlgorithm()
+    for gia in (kept, reset):
+        settle(gia, 30000)
+    reset.reset()
+    for _ in range(60):
+        kept_index = kept.process(27000)
+        reset_index = reset.process(27000)
+    # The reset instance adopts 27000 as normal air; the other still sees it
+    # as polluted.
+    assert kept_index > 150
+    assert reset_index < 120
 
 
 def test_reset_preserves_tuning(gia):
