@@ -22,9 +22,10 @@ def test_constant_signal_settles_near_offset(gia):
     assert 90 <= value <= 110
 
 
-def test_output_stays_in_range(gia):
+def test_output_stays_in_range_under_extreme_swings(gia):
     settle(gia, 30000)
-    for raw in (20001, 22000, 45000, 52767):
+    for i in range(600):
+        raw = 20001 if i % 2 else 52767
         assert 1 <= gia.process(raw) <= 500
 
 
@@ -55,14 +56,21 @@ def test_raw_is_offset_and_clamped(gia, raw, expected):
     assert gia.raw == expected
 
 
-def test_state_roundtrip_skips_learning(gia_module):
-    first = gia_module.GasIndexAlgorithm()
-    settle(first, 30000)
-    mean, std = first.get_states()
-
+def test_set_states_resumes_learned_baseline(gia_module):
+    trained = gia_module.GasIndexAlgorithm()
+    settle(trained, 30000)
     resumed = gia_module.GasIndexAlgorithm()
-    resumed.set_states(mean, std)
-    assert resumed.get_states() == pytest.approx((mean, std))
+    resumed.set_states(*trained.get_states())
+    fresh = gia_module.GasIndexAlgorithm()
+
+    # A fresh instance adopts its first reading as the baseline, so a
+    # polluted environment looks normal to it. A resumed one still knows the
+    # clean-air baseline and flags the same readings.
+    for _ in range(60):
+        resumed_index = resumed.process(27000)
+        fresh_index = fresh.process(27000)
+    assert resumed_index > 150
+    assert fresh_index < 120
 
 
 def test_reset_restarts_blackout(gia):

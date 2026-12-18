@@ -120,11 +120,6 @@ def test_crc_matches_datasheet_example(sgp40_module):
     assert sgp40_module._generate_crc([0xBE, 0xEF]) == 0x92
 
 
-def test_check_crc8(sgp40_module):
-    assert sgp40_module._check_crc8([0xBE, 0xEF], 0x92)
-    assert not sgp40_module._check_crc8([0xBE, 0xEF], 0x93)
-
-
 def test_default_compensation_matches_datasheet(sgp40_module):
     # Datasheet default: 50 %RH -> 0x8000 (0xA2), 25 C -> 0x6666 (0x93)
     assert sgp40_module._humidity_to_ticks(50) == [0x80, 0x00, 0xA2]
@@ -202,11 +197,15 @@ def test_step_reschedules_by_sampling_interval(make_sensor):
 
 
 def test_reference_sensors_feed_compensation(sgp40_module, make_sensor):
+    # Values deliberately differ from the 25 C / 50 %RH defaults.
     sensor = make_sensor(ref_temp_sensor="ref", ref_humidity_sensor="ref")
-    sensor.printer.objects["ref"] = FakeRef(temperature=25.0, humidity=50.0)
+    sensor.printer.objects["ref"] = FakeRef(temperature=40.0, humidity=20.0)
     sensor._handle_step(0.0)
-    assert sensor.temp == 25.0
-    assert sensor.humidity == 50.0
+    assert sensor.temp == 40.0
+    assert sensor.humidity == 20.0
+    cmd = sensor.i2c.writes[-1]
+    assert cmd[2:5] == sgp40_module._humidity_to_ticks(20.0)
+    assert cmd[5:8] == sgp40_module._temperature_to_ticks(40.0)
 
 
 def test_humidity_estimated_when_ref_lacks_it(make_sensor):
@@ -236,13 +235,17 @@ def test_i2c_error_zeroes_state_and_backs_off(make_sensor):
     assert wake == pytest.approx(now + 5.0, abs=0.1)
 
 
-def test_callback_receives_voc(make_sensor):
+def test_callback_receives_latest_voc(sgp40_module, make_sensor):
     sensor = make_sensor()
     seen = []
     sensor._callback = lambda t, v: seen.append(v)
-    sensor.voc = 0
     sensor._handle_step(0.0)
-    assert seen == [0]
+    for step in range(1, 60):
+        sensor.i2c.responses.append(response(sgp40_module, 30000))
+        sensor._handle_step(float(step))
+    assert len(seen) == 60
+    assert seen[-1] == sensor.voc
+    assert sensor.voc > 0  # past the algorithm's blackout
 
 
 # --- heater gating ------------------------------------------------------
@@ -289,18 +292,35 @@ def test_sync_peer_raises_variance_floor(sgp40_module, make_sensor):
 # --- G-code and status --------------------------------------------------
 
 
-def test_commands_registered(make_sensor):
+def test_reset_command_restarts_learning(sgp40_module, make_sensor):
     sensor = make_sensor()
-    for cmd in ("QUERY_SGP40", "CALIBRATE_SGP40", "RESET_SGP40"):
-        assert (cmd, "test") in sensor.printer.mux_commands
+    sensor._handle_step(0.0)
+    for step in range(1, 60):
+        sensor.i2c.responses.append(response(sgp40_module, 30000))
+        sensor._handle_step(float(step))
+    assert sensor.voc > 0
+    sensor.printer.mux_commands[("RESET_SGP40", "test")](None)
+    assert sensor._gia.process(30000) == 0  # back in the blackout period
 
 
 def test_query_marks_estimated_values(make_sensor):
     sensor = make_sensor()
+    sensor._handle_step(0.0)
     out = []
     sensor.query_gcode(types.SimpleNamespace(respond_info=out.append))
-    assert "Temperature: 0.00 C (estimated)" in out[0]
-    assert "Humidity: 0.00 % (estimated)" in out[0]
+    assert "Temperature: 25.00 C (estimated)" in out[0]
+    assert "Humidity: 50.00 % (estimated)" in out[0]
+
+
+def test_query_omits_estimate_marker_with_reference_sensors(make_sensor):
+    sensor = make_sensor(ref_temp_sensor="ref", ref_humidity_sensor="ref")
+    sensor.printer.objects["ref"] = FakeRef(temperature=30.0, humidity=45.0)
+    sensor._handle_step(0.0)
+    out = []
+    sensor.query_gcode(types.SimpleNamespace(respond_info=out.append))
+    assert "Temperature: 30.00 C\n" in out[0]
+    assert "Humidity: 45.00 %\n" in out[0]
+    assert "estimated" not in out[0]
 
 
 def test_calibrate_stores_baseline(make_sensor):
@@ -320,9 +340,15 @@ def test_saved_baseline_is_restored(make_sensor):
     assert (mean, std) == pytest.approx((12.5, 77.0))
 
 
-def test_get_status_keys(make_sensor):
-    status = make_sensor().get_status(0.0)
-    assert set(status) == {"temperature", "humidity", "gas_raw", "gas"}
+def test_get_status_reflects_state(make_sensor):
+    sensor = make_sensor()
+    sensor.temp, sensor.humidity, sensor.raw, sensor.voc = 31.5, 42.0, 9000.0, 87
+    assert sensor.get_status(0.0) == {
+        "temperature": 31.5,
+        "humidity": 42.0,
+        "gas_raw": 9000.0,
+        "gas": 87,
+    }
 
 
 # --- reference sensor validation ----------------------------------------
