@@ -48,3 +48,8 @@ def sgp40_module():
 @pytest.fixture(scope="session")
 def gia_module(sgp40_module):
     return sys.modules[PARENT + ".klipper_sgp40.gia"]
+
+
+@pytest.fixture(scope="session")
+def core_module(sgp40_module):
+    return sys.modules[PARENT + ".klipper_sgp40.core"]

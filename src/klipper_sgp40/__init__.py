@@ -6,15 +6,12 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
 import logging
-import math
 from logging import ERROR, WARNING
-from struct import unpack_from
 
 from .. import bus  # type: ignore
-from .gia import GasIndexAlgorithm
+from .core import SGP40_WORD_LEN, SGP40Core, decode_words, format_query, is_hot
 
 SGP40_CHIP_ADDR = 0x59
-SGP40_WORD_LEN = 2
 
 
 class _SafeTransferCmd:
@@ -45,131 +42,6 @@ class _SafeTransferCmd:
 
 HEATER_OFF_CMD = [0x36, 0x15]
 SELF_TEST_CMD = [0x28, 0x0E]
-MEASURE_RAW_CMD_PREFIX = [0x26, 0x0F]
-
-
-def _generate_crc(data):
-    # From SGP40 data sheet
-    crc = 0xFF
-    for i in range(2):
-        crc ^= data[i]
-        for _ in range(8):
-            if crc & 0x80:
-                crc = (crc << 1) ^ 0x31
-            else:
-                crc = crc << 1
-    return crc & 0xFF
-
-
-def _check_crc8(data, crc):
-    return crc == _generate_crc(data)
-
-
-def _estimate_humidity(temp):
-    # Magnus formula for estimating the saturation vapor pressure curve
-    a = 17.62
-    b = 243.12
-    saturation_vapor_pressure = 6.112 * math.exp((a * temp) / (b + temp))
-    actual_vapor_pressure = 6.112 * math.exp((a * 25) / (b + 25))
-    relative_humidity = (actual_vapor_pressure / saturation_vapor_pressure) * 50
-    return max(0, min(100, relative_humidity))
-
-
-def _temperature_to_ticks(temperature):
-    ticks = int(round(((temperature + 45) * 65535) / 175)) & 0xFFFF
-    data = [(ticks >> 8) & 0xFF, ticks & 0xFF]
-    crc = _generate_crc(data)
-
-    return data + [crc]
-
-
-def _humidity_to_ticks(humidity):
-    ticks = int(round((humidity * 65535) / 100)) & 0xFFFF
-    data = [(ticks >> 8) & 0xFF, ticks & 0xFF]
-    crc = _generate_crc(data)
-
-    return data + [crc]
-
-
-def _build_measure_command(humidity, temperature):
-    return (
-        MEASURE_RAW_CMD_PREFIX
-        + _humidity_to_ticks(humidity)
-        + _temperature_to_ticks(temperature)
-    )
-
-
-def _choose_compensation(temperature, humidity):
-    """Pick the temperature and humidity to compensate a measurement with.
-
-    Args:
-        temperature: Reference temperature in C, or None if there is no
-            reference temperature sensor. Assumes 25 C.
-        humidity: Reference relative humidity in %, or None if there is no
-            reference humidity sensor (or it reports nothing). Estimated
-            from the temperature when missing.
-
-    Returns:
-        (temperature, humidity)
-    """
-    if temperature is None:
-        temperature = 25
-    if humidity is None:
-        humidity = _estimate_humidity(temperature)
-    return temperature, humidity
-
-
-def _is_hot(readings, threshold):
-    """Whether any heater is on or above the threshold.
-
-    Args:
-        readings: Iterable of (current_temp, target_temp) for each heater.
-        threshold: Temperature in C that a heater must rise above.
-    """
-    return any(target or current > threshold for current, target in readings)
-
-
-def _decode_words(response):
-    """Decode a reply made of (2 data bytes + CRC) chunks.
-
-    Returns:
-        (words, crc_ok): The 16-bit words, and False if any CRC was wrong.
-    """
-    chunk_size = SGP40_WORD_LEN + 1
-    response = bytearray(response)
-    words = []
-    crc_ok = True
-    for i in range(0, len(response), chunk_size):
-        data = response[i : i + SGP40_WORD_LEN]
-        if not _check_crc8(data, response[i + SGP40_WORD_LEN]):
-            crc_ok = False
-        words.append(unpack_from(">H", data)[0])
-    return words, crc_ok
-
-
-def _format_query(
-    voc,
-    raw,
-    temperature,
-    humidity,
-    temp_estimated,
-    humidity_estimated,
-    states,
-    calibrating,
-):
-    response = "VOC Index: %d\nGas Raw: %d" % (voc, raw)
-
-    response += "\nTemperature: %.2f C" % (temperature)
-    if temp_estimated:
-        response += " (estimated)"
-
-    response += "\nHumidity: %.2f %%" % (humidity)
-    if humidity_estimated:
-        response += " (estimated)"
-
-    response += "\nvoc_mean: %.3f\nvoc_stddev: %.3f" % states
-    response += "\nCalibration: %s" % ("Active" if calibrating else "Inactive")
-    return response
 
 
 class SGP40:
@@ -188,10 +60,8 @@ class SGP40:
         self.heater_temp = config.getfloat("heater_temp", 75.0)
         self._heaters = []
 
-        self.raw = self.voc = self.temp = self.humidity = 0
         self.min_temp = self.max_temp = 0
         self.step_timer = None
-        self._measuring = False
         self._ref_sensors = []
 
         mean = config.getfloat("voc_mean", None)
@@ -199,12 +69,9 @@ class SGP40:
         sampling_interval = config.getfloat(
             "sampling_interval", default=1.0, minval=1.0, maxval=10.0
         )
-        self._gia = GasIndexAlgorithm(sampling_interval)
-        if mean is not None and stddev is not None:
-            self._gia.set_states(mean, stddev)
+        self._core = SGP40Core(sampling_interval, mean, stddev)
 
         self._sync_peer_name = config.get("sync_with", None)
-        self._sync_peer = None
 
         self.printer.add_object("sgp40 " + self.name, self)
         if self.printer.get_start_args().get("debugoutput") is not None:
@@ -241,21 +108,21 @@ class SGP40:
 
     def query_gcode(self, gcmd):
         gcmd.respond_info(
-            _format_query(
+            format_query(
                 self.voc,
                 self.raw,
                 self.temp,
                 self.humidity,
                 not self.temp_sensor,
                 not self.humidity_sensor,
-                self._gia.get_states(),
-                self._gia.calibrating,
+                self._core.gia.get_states(),
+                self._core.gia.calibrating,
             )
         )
 
     def calibrate_gcode(self, gcmd):
         # Log and report results
-        mean, stddev = self._gia.get_states()
+        mean, stddev = self._core.gia.get_states()
         gcmd.respond_info(
             "SGP40 parameters: voc_mean=%.3f, voc_stddev=%.3f\n"
             "The SAVE_CONFIG command will update the printer config file\n"
@@ -269,7 +136,7 @@ class SGP40:
         configfile.set(name, "voc_stddev", "%.3f" % (stddev,))
 
     def reset_gcode(self, gmcd):
-        self._gia.reset()
+        self._core.gia.reset()
 
     def _check_ref_sensor(self, name, value=None):
         sensor = self.printer.lookup_object(name)
@@ -289,9 +156,8 @@ class SGP40:
 
     def _handle_connect(self):
         if self._sync_peer_name:
-            self._sync_peer = self.printer.lookup_object(
-                "sgp40 " + self._sync_peer_name
-            )
+            peer = self.printer.lookup_object("sgp40 " + self._sync_peer_name)
+            self._core.sync_peer = peer._core
 
         if self.temp_sensor:
             self._check_ref_sensor(self.temp_sensor, "temperature")
@@ -343,7 +209,7 @@ class SGP40:
         self._callback = cb
 
     def get_report_time_delta(self):
-        return self._gia.sampling_interval
+        return self._core.sampling_interval
 
     def _init_sgp40(self):
         self.i2c.i2c_write(HEATER_OFF_CMD)
@@ -359,13 +225,13 @@ class SGP40:
         self.step_timer = self.reactor.register_timer(self._handle_step)
 
     def _is_hot(self, eventtime):
-        return _is_hot(
+        return is_hot(
             [heater.get_temp(eventtime) for heater in self._heaters],
             self.heater_temp,
         )
 
     def _handle_step(self, eventtime):
-        self._gia.calibrating = not self._is_hot(eventtime)
+        hot = self._is_hot(eventtime)
 
         temp = None
         if self.temp_sensor:
@@ -380,7 +246,7 @@ class SGP40:
                 .get_status(eventtime)
                 .get("humidity")
             )
-        self.temp, self.humidity = _choose_compensation(temp, humidity)
+        self._core.prepare(hot, temp, humidity)
 
         # BME280 sets temp/humidity to 0 and returns reactor.NEVER on I2C error,
         # permanently stopping its sample timer.  Reschedule it so it can recover
@@ -389,30 +255,24 @@ class SGP40:
             if getattr(sensor, "temp", None) == 0.0:
                 self.reactor.update_timer(
                     sensor.sample_timer,
-                    self.reactor.monotonic() + self._gia.sampling_interval,
+                    self.reactor.monotonic() + self._core.sampling_interval,
                 )
 
-        cmd = _build_measure_command(self.humidity, self.temp)
         try:
-            if self._measuring:
-                response = self._read()
-                raw = response[0]
-                if self._sync_peer is not None:
-                    self._gia.apply_variance_floor(self._sync_peer._gia)
-                self.voc = self._gia.process(raw)
-                self.raw = self._gia.raw
+            if self._core.expects_reply:
+                params = self.i2c.i2c_read([], SGP40_WORD_LEN + 1)
+                if not self._core.handle_reply(params["response"]):
+                    self._log(WARNING, "Checksum error on read!")
                 self._wait_ms(20)
-            self.i2c.i2c_write(cmd)
-            self._measuring = True
+            self.i2c.i2c_write(self._core.next_command())
         except Exception:
             logging.exception("SGP40 %s: Error during measurement step" % self.name)
-            self.temp = self.humidity = 0.0
-            self._measuring = False
-            return self.reactor.monotonic() + self._gia.sampling_interval * 5
+            self._core.fail()
+            return self.reactor.monotonic() + self._core.sampling_interval * 5
 
         measured_time = self.reactor.monotonic()
         self._callback(self.mcu.estimated_print_time(measured_time), self.voc)
-        return measured_time + self._gia.sampling_interval
+        return measured_time + self._core.sampling_interval
 
     def _wait_ms(self, ms):
         self.reactor.pause(self.reactor.monotonic() + ms / 1000)
@@ -420,13 +280,29 @@ class SGP40:
     def _read(self, count=1):
         reply_len = count * (SGP40_WORD_LEN + 1)
         params = self.i2c.i2c_read([], reply_len)
-        words, crc_ok = _decode_words(params["response"])
+        words, crc_ok = decode_words(params["response"])
         if not crc_ok:
             self._log(WARNING, "Checksum error on read!")
         return words
 
     def _log(self, level, msg):
         logging.log(level, "SGP40 %s: %s" % (self.name, msg))
+
+    @property
+    def temp(self):
+        return self._core.temp
+
+    @property
+    def humidity(self):
+        return self._core.humidity
+
+    @property
+    def raw(self):
+        return self._core.raw
+
+    @property
+    def voc(self):
+        return self._core.voc
 
     def get_status(self, eventtime):
         return {
