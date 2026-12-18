@@ -11,6 +11,7 @@ import types
 from pathlib import Path
 
 import pytest
+from helpers import make_sensor  # noqa: F401  (fixture)
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "klipper_sgp40"
 PARENT = "fake_extras"
