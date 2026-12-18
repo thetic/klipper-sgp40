@@ -7,6 +7,9 @@ class GasIndexAlgorithm:
     _LP_TAU_SLOW = 500.0
     _MVE_GAMMA_SCALING = 64.0
     _MVE_ADDITIONAL_GAMMA_MEAN_SCALING = 8.0
+    # Seconds before the index is reported. Deliberately shorter than the
+    # 45 s in Sensirion's reference (see 46cabb6).
+    _INITIAL_BLACKOUT = 5.0
 
     def __init__(self, sampling_interval=1.0):
         """
@@ -142,8 +145,7 @@ class GasIndexAlgorithm:
             Calculated gas index value from the raw sensor value.
             Zero during initial blackout period and 1..500 afterwards
         """
-        initial_blackout = 5.0
-        if self._uptime <= initial_blackout:
+        if self._uptime <= self._INITIAL_BLACKOUT:
             self._uptime = self._uptime + self._sampling_interval
         else:
             if (sraw > 0) and (sraw < 65000):
