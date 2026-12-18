@@ -51,7 +51,7 @@ def test_invalid_raw_is_ignored(gia, bad):
     ("raw", "expected"), [(20001, 1.0), (20500, 500.0), (64999, 32767.0)]
 )
 def test_raw_is_offset_and_clamped(gia, raw, expected):
-    settle(gia, 30000, samples=20)
+    settle(gia, 30000, samples=100)
     gia.process(raw)
     assert gia.raw == expected
 

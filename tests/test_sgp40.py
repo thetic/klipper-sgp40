@@ -183,7 +183,7 @@ def test_second_step_reads_result(sgp40_module, make_sensor):
     sensor._handle_step(0.0)
     assert sensor.raw == 0  # nothing read yet
     # The algorithm ignores readings during its initial blackout.
-    for step in range(1, 15):
+    for step in range(1, 60):
         sensor.i2c.responses.append(response(sgp40_module, 30000))
         sensor._handle_step(float(step))
     assert sensor.raw == 10000.0
