@@ -12,6 +12,11 @@ are redistributed under the BSD 3-Clause license in `LICENSE.sensirion`.
   (`sensirion_gas_index_algorithm/`, repository commit `2ef9f13`), which is
   what `gia.py` ports. It differs from `voc.csv` by 1 in 40 rows.
 
+- `voc_float_interval2.csv` and `voc_float_interval10.csv` are the same
+  float reference run with `GasIndexAlgorithm_init_with_sampling_interval`
+  set to 2 s and 10 s. At 10 s one row (index 465) is within 2e-6 of a
+  rounding boundary and differs by 1 because the C code uses float32.
+
 To regenerate `voc_float.csv`, build the reference with a small driver that
 calls `GasIndexAlgorithm_init(&p, GasIndexAlgorithm_ALGORITHM_TYPE_VOC)` and
 `GasIndexAlgorithm_process` for each raw value, and print `raw,index`.

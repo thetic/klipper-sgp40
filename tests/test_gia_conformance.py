@@ -25,11 +25,16 @@ def load(name):
 
 
 @pytest.fixture
-def reference_gia(gia_module):
+def reference_class(gia_module):
     class ReferenceBlackout(gia_module.GasIndexAlgorithm):
         _INITIAL_BLACKOUT = 45.0
 
-    return ReferenceBlackout()
+    return ReferenceBlackout
+
+
+@pytest.fixture
+def reference_gia(reference_class):
+    return reference_class()
 
 
 @pytest.fixture(scope="module")
@@ -92,3 +97,22 @@ def test_index_is_never_below_one_after_blackout(reference_gia):
     # floor. Sensirion rounds half up, so the range after blackout is 1..500.
     outputs = [reference_gia.process(30000) for _ in range(60)]
     assert min(outputs[46:]) >= 1
+
+
+@pytest.mark.parametrize(
+    ("interval", "name", "float32_boundary_rows"),
+    [(2, "voc_float_interval2.csv", 0), (10, "voc_float_interval10.csv", 1)],
+)
+def test_matches_reference_at_other_sampling_intervals(
+    reference_class, interval, name, float32_boundary_rows
+):
+    gia = reference_class(float(interval))
+    mismatches = []
+    for i, (raw, expected) in enumerate(load(name)):
+        got = gia.process(raw)
+        if got != expected:
+            mismatches.append((i, raw, expected, got))
+    # The C reference uses float32, so a value within ~1e-6 of a rounding
+    # boundary can land on the other side; anything more is a real difference.
+    assert len(mismatches) == float32_boundary_rows
+    assert all(abs(expected - got) == 1 for _, _, expected, got in mismatches)
