@@ -12,7 +12,7 @@ readme = "README.md"
 
 [dependency-groups]
 dev = ["ruff ~= 0.7"]
-test = ["pytest >= 7"]
+test = ["pytest >= 7", "pytest-cov >= 4"]
 
 [build-system]
 requires = ["setuptools >= 64", "setuptools-scm >= 8"]
@@ -25,3 +25,11 @@ extend-select = ["B", "I", "N"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["src/klipper_sgp40"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
