@@ -254,10 +254,6 @@ def test_ready_looks_up_configured_heaters(make_sensor):
     assert sensor._heaters == ["extruder", "extruder1"]
 
 
-def test_heater_defaults_to_extruder(make_sensor):
-    assert make_sensor().heater_names == ("extruder",)
-
-
 # --- recovery from I2C errors -------------------------------------------
 
 

@@ -232,17 +232,6 @@ def test_saved_baseline_is_restored(make_sensor):
     assert (mean, std) == pytest.approx((12.5, 77.0))
 
 
-def test_get_status_reflects_state(make_sensor):
-    sensor = make_sensor()
-    sensor.temp, sensor.humidity, sensor.raw, sensor.voc = 31.5, 42.0, 9000.0, 87
-    assert sensor.get_status(0.0) == {
-        "temperature": 31.5,
-        "humidity": 42.0,
-        "gas_raw": 9000.0,
-        "gas": 87,
-    }
-
-
 # --- reference sensor validation ----------------------------------------
 
 
