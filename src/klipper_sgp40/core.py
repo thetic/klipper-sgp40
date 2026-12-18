@@ -30,10 +30,6 @@ def generate_crc(data):
     return crc & 0xFF
 
 
-def check_crc8(data, crc):
-    return crc == generate_crc(data)
-
-
 def estimate_humidity(temp):
     # Magnus formula for estimating the saturation vapor pressure curve
     a = 17.62
@@ -110,7 +106,7 @@ def decode_words(response):
     crc_ok = True
     for i in range(0, len(response), chunk_size):
         data = response[i : i + SGP40_WORD_LEN]
-        if not check_crc8(data, response[i + SGP40_WORD_LEN]):
+        if response[i + SGP40_WORD_LEN] != generate_crc(data):
             crc_ok = False
         words.append(unpack_from(">H", data)[0])
     return words, crc_ok
