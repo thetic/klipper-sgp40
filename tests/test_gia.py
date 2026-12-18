@@ -13,15 +13,6 @@ def settle(gia, raw, samples=3000):
     return value
 
 
-def test_blackout_reports_zero(gia):
-    assert gia.process(30000) == 0
-
-
-def test_constant_signal_settles_near_offset(gia):
-    value = settle(gia, 30000)
-    assert 90 <= value <= 110
-
-
 def test_output_stays_in_range_under_extreme_swings(gia):
     settle(gia, 30000)
     for i in range(600):

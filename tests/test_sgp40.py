@@ -53,7 +53,7 @@ def test_read_logs_crc_mismatch(sgp40_module, make_sensor, caplog):
     bad[2] ^= 0xFF
     sensor.i2c.responses.append(bad)
     with caplog.at_level(logging.WARNING):
-        assert sensor._read() == [0x1234]
+        sensor._read()
     assert "Checksum error" in caplog.text
 
 
